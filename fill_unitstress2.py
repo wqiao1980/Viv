@@ -50,15 +50,34 @@ def fatfree_pipe(path):
 
 
 def read_csv(path):
-    """{mode_no: dict(type, freq, rows)} keyed by ODB mode number."""
-    modes = {}
-    with open(path) as f:
-        for r in csv.DictReader(f):
-            k = int(r['mode'])
-            d = modes.setdefault(k, dict(type=r['type'].strip().upper(), freq=float(r['freq']), rows=[]))
+    """{mode_no: dict(type, freq, rows)} keyed by ODB mode number.
+    Skips blank or incomplete rows (e.g. trailing ',,,,' lines left after saving in Excel)."""
+    modes, skipped = {}, 0
+    need = ('type', 'mode', 'freq', 'node', 's', 'U2', 'U3', 'SK1', 'SK2')
+    with open(path, newline='', encoding='utf-8-sig') as f:
+        rd = csv.DictReader(f)
+        rd.fieldnames = [h.strip() for h in (rd.fieldnames or [])]
+        miss = [h for h in need if h not in rd.fieldnames]
+        if miss:
+            sys.exit('%s is missing columns %s. Use the <odb>_modes.csv from odb_extract_modes.py '
+                     '(not _modes_summary.csv). Columns found: %s' % (path, miss, rd.fieldnames))
+        for r in rd:
+            r = dict((k, (v or '').strip()) for k, v in r.items() if k)
+            if not r.get('mode') or not r.get('node'):
+                skipped += 1
+                continue
+            try:
+                k = int(float(r['mode']))
+                float(r['freq']); int(float(r['node']))
+            except ValueError:
+                skipped += 1
+                continue
+            d = modes.setdefault(k, dict(type=r['type'].upper(), freq=float(r['freq']), rows=[]))
             d['rows'].append(r)
+    if skipped:
+        print('  note: skipped %d blank or incomplete rows in %s' % (skipped, path))
     if not modes:
-        sys.exit('No modes in %s' % path)
+        sys.exit('No mode rows found in %s' % path)
     return modes
 
 
@@ -187,7 +206,7 @@ def main():
         s['C2'] = d['freq']; s['E2'] = k; s['C3'] = 'U2 / SK1' if isil else 'U3 / SK2'
         for i, r in enumerate(d['rows']):
             row = ROW0 + i
-            s.cell(row, 1, int(r['node']))
+            s.cell(row, 1, int(float(r['node'])))
             s.cell(row, 2, float(r['s']))
             s.cell(row, 3, float(r['U2'] if isil else r['U3']))
             sk = float(r['SK1'] if isil else r['SK2'])
