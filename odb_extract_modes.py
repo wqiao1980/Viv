@@ -26,6 +26,24 @@ from odbAccess import openOdb
 from abaqusConstants import ELEMENT_NODAL
 
 
+_warned = set()
+
+
+def comp_index(field, names, default):
+    """Indices of components (e.g. SK1, SK2) in field.data. Labels are read from the
+    full field (a getSubset can return an empty label list). Matches 'SK1', 'SK.SK1',
+    any case. Falls back to the default positions if the labels are not found."""
+    labs = [str(c).upper().split('.')[-1] for c in (field.componentLabels or ())]
+    try:
+        return tuple(labs.index(n) for n in names)
+    except ValueError:
+        if field.name not in _warned:
+            _warned.add(field.name)
+            print('  note: %s component labels are %s; using data positions %s for %s'
+                  % (field.name, list(field.componentLabels), default, names))
+        return default
+
+
 def pick_step(odb, name):
     if name:
         return odb.steps[name]
@@ -128,13 +146,13 @@ def main():
             continue                            # base state frame
         fo = fr.fieldOutputs
         uf = fo['U']
-        iu = list(uf.componentLabels)
+        iu = comp_index(fo['U'], ('U2', 'U3'), (1, 2))
         U = {}
         for v in uf.values:
             if v.instance is not None and v.instance.name != inst.name:
                 continue
             if v.nodeLabel in nset:
-                U[v.nodeLabel] = (v.data[iu.index('U2')], v.data[iu.index('U3')])
+                U[v.nodeLabel] = (v.data[iu[0]], v.data[iu[1]])
         mu2 = max(abs(U[n][0]) for n in nodes)
         mu3 = max(abs(U[n][1]) for n in nodes)
         typ = 'IL' if mu2 > mu3 else 'CF'
@@ -149,8 +167,7 @@ def main():
         if slot:
             skf = fo['SK'] if reg is None else fo['SK'].getSubset(region=reg)
             skf = skf.getSubset(position=ELEMENT_NODAL)
-            ik = list(skf.componentLabels)
-            i1, i2 = ik.index('SK1'), ik.index('SK2')
+            i1, i2 = comp_index(fo['SK'], ('SK1', 'SK2'), (0, 1))
             sm = {}
             for v in skf.values:
                 if v.instance is not None and v.instance.name != inst.name:
